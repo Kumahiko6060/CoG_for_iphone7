@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GENESIS Dual-Link v2.0</title>
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+    <style>
+        :root { --neon-blue: #00f2ff; --neon-green: #39ff14; --neon-red: #ff0055; --dark-bg: #030507; }
+        body { background-color: var(--dark-bg); color: #e0faff; font-family: 'Share Tech Mono', monospace; margin: 0; padding: 10px; overflow-x: hidden; }
+        #app { border: 2px solid #1a3a4a; border-radius: 12px; padding: 12px; min-height: 92vh; display: flex; flex-direction: column; }
+        header { text-align: center; border-bottom: 2px solid var(--neon-blue); padding-bottom: 5px; margin-bottom: 10px; }
+        h1 { font-size: 1.2rem; margin: 0; letter-spacing: 2px; color: var(--neon-blue); }
+
+        /* iPhone 7（運転席）で見えるメインモニター */
+        .result-panel { background: rgba(0,0,0,0.8); border: 2px solid var(--neon-blue); border-radius: 15px; margin: 10px 0; padding: 20px; text-align: center; }
+        .val-label { font-size: 1rem; color: #88a; margin-bottom: 5px; }
+        .val-display { font-size: 5.0rem; font-weight: bold; line-height: 1.1; margin-bottom: 15px; transition: color 0.2s; }
+        #estH { color: var(--neon-green); text-shadow: 0 0 20px var(--neon-green); }
+        #estX { color: var(--neon-blue); text-shadow: 0 0 20px var(--neon-blue); }
+        .unit { font-size: 1.2rem; color: #444; margin-left: 5px; }
+
+        /* 入力・設定エリア */
+        .panel { background: rgba(16, 24, 32, 0.9); border: 1px solid #1a3a4a; padding: 12px; border-radius: 8px; margin-bottom: 8px; }
+        label { font-size: 0.85rem; font-weight: bold; color: #88a; display: block; margin-bottom: 4px; }
+        input { width: 100%; background: #000; border: 1px solid #2a4a5a; color: var(--neon-green); font-size: 1.4rem; padding: 8px; box-sizing: border-box; border-radius: 6px; text-align: center; }
+        .highlight { border-left: 4px solid var(--neon-red); padding-left: 10px; }
+
+        .btn { width: 100%; padding: 20px; font-weight: bold; font-size: 1.4rem; cursor: pointer; border-radius: 10px; border: none; margin: 8px 0; text-transform: uppercase; }
+        .btn-se { background: var(--neon-blue); color: #000; } /* SE用 */
+        .btn-7 { background: #333; color: #fff; } /* 7用 */
+        .btn-active { background: var(--neon-red) !important; color: #fff; box-shadow: 0 0 15px var(--neon-red); }
+
+        #id-box { color: var(--neon-green); font-size: 1.1rem; text-align: center; margin: 10px; background: #111; padding: 5px; border-radius: 5px; }
+        #status { font-size: 0.8rem; text-align: center; color: var(--neon-blue); font-style: italic; margin-top: 5px; }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <header>
+            <h1 id="mode-title">GENESIS DUAL-LINK v2.0</h1>
+            <div id="id-box">ID: <span id="my-id">---</span></div>
+        </header>
+
+        <div class="result-panel">
+            <div class="val-label">ESTIMATED HEIGHT (h)</div>
+            <div class="val-display" id="estH">0.500<span class="unit">m</span></div>
+            <div class="val-label">ESTIMATED LONG (x)</div>
+            <div class="val-display" id="estX">0.950<span class="unit">m</span></div>
+        </div>
+
+        <div id="status">STANDBY: SELECT DEVICE ROLE</div>
+
+        <div id="setup-area">
+            <section class="panel">
+                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                    <div><label>ROOF Z</label><input type="number" id="mountZ" value="1.75"></div>
+                    <div class="highlight"><label>HUB H</label><input type="number" id="hubH" value="0.30"></div>
+                </div>
+            </section>
+            <button id="seBtn" class="btn btn-se">1. SE (屋根) START</button>
+            <button id="sevenBtn" class="btn btn-7">2. iPhone 7 (室内) CONNECT</button>
+        </div>
+    </div>
+
+    <script>
+        let peer, conn;
+        const estHDisp = document.getElementById('estH');
+        const estXDisp = document.getElementById('estX');
+        const statusDisp = document.getElementById('status');
+
+        // --- 共通：通信初期化 ---
+        function startPeer(callback) {
+            peer = new Peer();
+            peer.on('open', (id) => {
+                document.getElementById('my-id').innerText = id;
+                callback(id);
+            });
+            peer.on('error', (err) => {
+                alert("PeerJS Error: " + err.type);
+            });
+        }
+
+        // --- iPhone SE (屋根側) の処理 ---
+        document.getElementById('seBtn').onclick = async () => {
+            if (typeof DeviceMotionEvent.requestPermission === 'function') {
+                const permission = await DeviceMotionEvent.requestPermission();
+                if (permission !== 'granted') return;
+            }
+
+            document.getElementById('seBtn').classList.add('btn-active');
+            document.getElementById('seBtn').innerText = "SENSOR ACTIVE";
+            document.getElementById('sevenBtn').style.display = 'none';
+            statusDisp.innerText = "WAITING FOR iPHONE 7...";
+
+            startPeer((id) => {
+                // iPhone 7からの接続を待つ
+                peer.on('connection', (c) => {
+                    conn = c;
+                    statusDisp.innerText = "LINK ESTABLISHED - MONITORING";
+                    document.getElementById('setup-area').style.display = 'none';
+                });
+                startEngine();
+            });
+        };
+
+        function startEngine() {
+            let h = 0.500, x = 0.950;
+            const alpha = 0.025;
+            let lastTime = Date.now();
+
+            window.addEventListener('devicemotion', (e) => {
+                const now = Date.now();
+                const dt = (now - lastTime) / 1000;
+                lastTime = now;
+
+                const acc = e.accelerationIncludingGravity;
+                const rot = e.rotationRate;
+                if (!acc || !rot) return;
+
+                const mZ = parseFloat(document.getElementById('mountZ').value);
+                const hh = parseFloat(document.getElementById('hubH').value);
+                
+                // --- 物理演算：高所観測ロジック ---
+                const ay = acc.y || 0;
+                const roll = (rot.alpha || 0) * (Math.PI / 180);
+                if (Math.abs(roll) > 0.12) {
+                    let dynH = mZ - (Math.abs(ay) / (Math.abs(roll) + 0.05)) * 0.12;
+                    h += (dynH - h) * alpha;
+                }
+
+                const az = acc.z || 0;
+                const pitch = (rot.beta || 0) * (Math.PI / 180);
+                if (Math.abs(pitch) > 0.12) {
+                    let dynX = 1.40 - (az / (Math.abs(pitch) + 0.05)) * 0.08;
+                    x += (dynX - x) * alpha;
+                }
+
+                // UI更新
+                estHDisp.firstChild.textContent = h.toFixed(3);
+                estXDisp.firstChild.textContent = x.toFixed(3);
+
+                // 7へ送信
+                if (conn && conn.open) {
+                    conn.send({ h: h.toFixed(3), x: x.toFixed(3) });
+                }
+            });
+        }
+
+        // --- iPhone 7 (モニター側) の処理 ---
+        document.getElementById('sevenBtn').onclick = () => {
+            const targetId = prompt("Enter iPhone SE ID:");
+            if (!targetId) return;
+
+            startPeer((id) => {
+                statusDisp.innerText = "CONNECTING TO " + targetId + "...";
+                conn = peer.connect(targetId);
+                
+                conn.on('open', () => {
+                    statusDisp.innerText = "CONNECTED: ROOF DATA LIVE";
+                    document.getElementById('mode-title').innerText = "iPHONE 7 MONITOR";
+                    document.getElementById('setup-area').style.display = 'none';
+                });
+
+                conn.on('data', (data) => {
+                    estHDisp.firstChild.textContent = data.h;
+                    estXDisp.firstChild.textContent = data.x;
+                });
+            });
+        };
+    </script>
+</body>
+</html>
